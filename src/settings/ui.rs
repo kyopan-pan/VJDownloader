@@ -477,26 +477,16 @@ fn render_initial_setup_contents(
             );
             ui.label(
                 egui::RichText::new(
-                    "初回起動ではyt-dlpのダウンロードと実行権限の付与が必要です。\nボタン一つで最新を取得して、すぐにダウンロードを開始できます。",
+                    "初回セットアップでは、動画のダウンロードに必要なツールを取得します。",
                 )
                 .size(12.0)
                 .color(egui::Color32::from_rgb(140, 150, 170)),
             );
             ui.add_space(12.0);
 
-            render_tool_card(
-                ui,
-                state,
-                ToolKind::YtDlp,
-                ToolAction::Install,
-            );
+            render_tool_card(ui, state, ToolKind::YtDlp, ToolAction::Install);
             ui.add_space(8.0);
-            render_tool_card(
-                ui,
-                state,
-                ToolKind::Deno,
-                ToolAction::Install,
-            );
+            render_tool_card(ui, state, ToolKind::Deno, ToolAction::Install);
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

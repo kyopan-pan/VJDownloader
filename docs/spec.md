@@ -46,7 +46,7 @@
 
 ### 保存先と設定
 
-- 既定の保存先は`~/Movies/VJDL`。
+- 出力先フォルダが未設定の場合、macOS では `~/Movies/VJDL`、Windows では OS に登録された「ビデオ」フォルダ内の `VJDL` を使う。動画フォルダを取得できない場合はホームフォルダ内の `VJDL`、ホームフォルダも取得できない場合はカレントフォルダ内の `VJDL` を使う。
 - 設定ファイルは`~/.vjdownloader/settings.properties`。
 - 設定キー`download.dir`が存在し空でない場合、その値を保存先として使用する。
 - 設定キー`download.mode`にダウンロード仕様を保存する。値は`standard`/`up_to_1080p`/`best_then_convert`のいずれかで、
@@ -75,6 +75,7 @@
 - 設定キー`cookies.from_browser.enabled`が`true`のときのみクッキー取得を有効化する。
 - 設定キー`cookies.from_browser.browser`が空の場合はクッキー取得を無効扱いとする。
 - 設定キー`cookies.from_browser.profile`が空でない場合は`browser:profile`形式を使用する。
+- Chrome のプロファイル候補は、macOS では `~/Library/Application Support/Google/Chrome/Local State`、Windows では `%LOCALAPPDATA%\Google\Chrome\User Data\Local State` から読み取り、プルダウンに表示する。候補がない場合は手入力できる。
 - クッキー取得はyt-dlpの`--cookies-from-browser`オプションとして渡す。
 
 ### 内部パス

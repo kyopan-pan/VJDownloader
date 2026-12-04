@@ -6,3 +6,7 @@ pub mod input_source;
 pub mod menu;
 pub mod process;
 pub mod window;
+
+pub fn chrome_local_state_path() -> Option<std::path::PathBuf> {
+    Some(dirs::data_local_dir()?.join("Google/Chrome/Local State"))
+}

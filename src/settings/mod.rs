@@ -162,21 +162,10 @@ pub fn cookie_args_from_settings(data: &SettingsData) -> Vec<String> {
 }
 
 pub fn load_chrome_profiles() -> Vec<ChromeProfile> {
-    let Some(local_state_path) = chrome_local_state_path() else {
+    let Some(local_state_path) = crate::platform::chrome_local_state_path() else {
         return Vec::new();
     };
     read_chrome_profiles_from_local_state(&local_state_path)
-}
-
-fn chrome_local_state_path() -> Option<PathBuf> {
-    let home = dirs::home_dir()?;
-    Some(
-        home.join("Library")
-            .join("Application Support")
-            .join("Google")
-            .join("Chrome")
-            .join("Local State"),
-    )
 }
 
 fn read_chrome_profiles_from_local_state(path: &PathBuf) -> Vec<ChromeProfile> {

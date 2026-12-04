@@ -25,6 +25,8 @@ mod imp;
 // ここに列挙した項目は macos / windows の両実装に存在することが強制されるため、
 // 片方へ実装を足し忘れるとそのターゲットのビルドがコンパイルエラーになる。
 
+pub use imp::chrome_local_state_path;
+
 pub mod file_dialog {
     pub use super::imp::file_dialog::choose_directory;
 }
