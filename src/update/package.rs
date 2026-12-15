@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::{Signature, VerifyingKey};
-use reqwest::blocking::{Client, Response};
+use reqwest::blocking::{Client, RequestBuilder, Response};
 use semver::Version;
 use serde_json::Value;
 use zip::ZipArchive;
@@ -21,6 +21,7 @@ pub const MAX_ZIP: u64 = 256 * 1024 * 1024;
 const MAX_EXTRACTED: u64 = 768 * 1024 * 1024;
 const MAX_ENTRIES: usize = 2048;
 const SIGNATURE_SIZE: u64 = 64;
+const ARCHIVE_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Debug)]
 pub struct Release {
@@ -83,14 +84,7 @@ fn client() -> Result<Client, String> {
         .map_err(|err| err.to_string())
 }
 
-fn request(client: &Client, url: &str, metadata: bool) -> Result<Response, String> {
-    let mut request = client.get(url);
-    if metadata {
-        request = request
-            .header(reqwest::header::ACCEPT, "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .timeout(Duration::from_secs(20));
-    }
+fn request(request: RequestBuilder) -> Result<Response, String> {
     let response = request.send().map_err(|err| {
         format!("GitHub に接続できませんでした（{err}）。接続を確認して再試行してください。")
     })?;
@@ -112,7 +106,12 @@ fn request(client: &Client, url: &str, metadata: bool) -> Result<Response, Strin
 pub fn check() -> Result<Option<Release>, String> {
     available()?;
     let mut bytes = Vec::new();
-    request(&client()?, API, true)?
+    let request_builder = client()?
+        .get(API)
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header("X-GitHub-Api-Version", "2022-11-28")
+        .timeout(Duration::from_secs(20));
+    request(request_builder)?
         .take(MAX_METADATA + 1)
         .read_to_end(&mut bytes)
         .map_err(|err| format!("リリース情報の受信に失敗しました（{err}）。"))?;
@@ -204,7 +203,7 @@ pub fn download(
     check_space(work, release.size)?;
     let signature = transfer(&client, &release.sig_url, SIGNATURE_SIZE, cancel, |_| {})?;
     let mut output = File::create(work.join("update.zip")).map_err(io_error)?;
-    let response = request(&client, &release.zip_url, false)?;
+    let response = request(client.get(&release.zip_url).timeout(ARCHIVE_TIMEOUT))?;
     let length = response.content_length();
     copy_download(
         response,
@@ -233,7 +232,7 @@ fn transfer(
     progress: impl Fn(u64),
 ) -> Result<Vec<u8>, String> {
     let mut result = Vec::new();
-    let response = request(client, url, false)?;
+    let response = request(client.get(url))?;
     let length = response.content_length();
     copy_download(response, length, size, cancel, progress, &mut result)?;
     Ok(result)
@@ -250,7 +249,7 @@ fn copy_download(
     if length.is_some_and(|actual| actual != expected) {
         return Err("更新ファイルの受信予定サイズが一致しません。再確認してください。".into());
     }
-    let deadline = Instant::now() + Duration::from_secs(600);
+    let deadline = Instant::now() + ARCHIVE_TIMEOUT;
     let mut received = 0;
     let mut buffer = [0; 64 * 1024];
     loop {

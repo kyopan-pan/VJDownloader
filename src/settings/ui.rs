@@ -165,6 +165,10 @@ impl SettingsUiHandle {
         self.action_rx.try_recv()
     }
 
+    pub fn has_unsaved_changes(&self) -> bool {
+        self.state.lock().map_or(true, |state| state.form.dirty)
+    }
+
     fn send_result(&self, result: SettingsResult) {
         let _ = self.result_tx.send(result);
     }
@@ -529,6 +533,7 @@ fn render_settings_contents(
     blocker: Option<&str>,
     notice: Option<&str>,
 ) {
+    let applying_update = update::applying();
     egui::Frame::NONE
         .inner_margin(egui::Margin {
             left: 16,
@@ -561,8 +566,11 @@ fn render_settings_contents(
                     );
                     ui.add_space(10.0);
 
-                    if render_update_section(ui, state, update, blocker, notice) {
+                    if render_update_section(ui, state, update, blocker, notice, applying_update) {
                         state.form.mark_changed();
+                    }
+                    if applying_update {
+                        ui.disable();
                     }
                     ui.add_space(10.0);
                     let mut settings_changed = render_window_section(ui, state);
@@ -648,15 +656,19 @@ fn render_update_section(
     update: &UpdateView,
     blocker: Option<&str>,
     notice: Option<&str>,
+    applying_update: bool,
 ) -> bool {
     let mut changed = false;
     section_frame(ui, |ui| {
         ui.heading("アプリケーションの更新");
         ui.label(format!("現在のバージョン {}", update::CURRENT));
         changed = ui
-            .checkbox(
-                &mut state.form.data.update_check_on_startup,
-                "起動時に更新を確認する",
+            .add_enabled(
+                !applying_update,
+                egui::Checkbox::new(
+                    &mut state.form.data.update_check_on_startup,
+                    "起動時に更新を確認する",
+                ),
             )
             .changed();
         let send = |ui: &mut egui::Ui, label: &str, action, enabled| {

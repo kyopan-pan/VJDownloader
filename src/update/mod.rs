@@ -316,7 +316,12 @@ impl Updater {
         repaint_update(ctx);
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context, closing: bool) {
+    pub fn poll(
+        &mut self,
+        ctx: &egui::Context,
+        closing: bool,
+        has_unsaved_settings: impl FnOnce() -> bool,
+    ) {
         let mut should_close = false;
         let next = match &self.state {
             State::Checking(result) => receive(result).map(|result| match result {
@@ -350,7 +355,13 @@ impl Updater {
                 ..
             } if !closing => {
                 if let Some(result) = receive(result) {
-                    match result.and_then(Prepared::commit) {
+                    let committed = result.and_then(|prepared| {
+                        if has_unsaved_settings() {
+                            return Err("再起動する前に設定を保存してください。".into());
+                        }
+                        prepared.commit()
+                    });
+                    match committed {
                         Ok(()) => {
                             let previous = std::mem::replace(&mut self.state, State::Idle);
                             if let State::Applying { guard, .. } = previous {

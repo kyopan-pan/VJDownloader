@@ -757,7 +757,8 @@ impl eframe::App for DownloaderApp {
         if !closing {
             settings_ui::process_requests(self, &ctx);
         }
-        self.updater.poll(&ctx, closing);
+        self.updater
+            .poll(&ctx, closing, || self.settings_ui.has_unsaved_changes());
         mac_menu::set_update_available(self.updater.has_update());
         self.poll_input_mode_change();
         self.poll_download_events();
