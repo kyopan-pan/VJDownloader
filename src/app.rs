@@ -25,6 +25,7 @@ use crate::stream::ui as stream_ui;
 use crate::stream::ui::StreamUiState;
 use crate::theme::apply_theme;
 use crate::ui;
+use crate::update::{self, Job, Updater};
 use crate::{log_error, log_info, log_warn};
 use drag::{DragItem, Image, Options};
 use eframe::egui;
@@ -122,6 +123,8 @@ pub struct DownloaderApp {
     pub(crate) last_scan: Instant,
     pub(crate) refresh_needed: bool,
     pub(crate) settings_ui: settings_ui::SettingsUiHandle,
+    pub(crate) updater: Updater,
+    rendered_frames: u8,
     pub(crate) cookie_args: Vec<String>,
     pub(crate) download_mode: DownloadMode,
     pub(crate) log_ui: Arc<Mutex<LogUiState>>,
@@ -221,6 +224,8 @@ impl DownloaderApp {
             last_scan: Instant::now() - Duration::from_secs(5),
             refresh_needed: true,
             settings_ui: settings_ui::SettingsUiHandle::new(),
+            updater: Updater::new(settings.update_check_on_startup, &cc.egui_ctx),
+            rendered_frames: 0,
             cookie_args: cookie_args_from_settings(&settings),
             download_mode: settings.download_mode,
             log_ui: Arc::new(Mutex::new(LogUiState::new())),
@@ -261,7 +266,9 @@ impl DownloaderApp {
         // ffprobeが揃うまで保留したコメント取得を、セットアップ完了後に起こすため持たせる。
         let setup_engine = app.search_engine.clone();
         // ロガーはグローバルな集約点を参照するため、スレッドへ参照を渡す必要がない。
+        let setup_job = Job::Tools.start();
         thread::spawn(move || {
+            let _job = setup_job;
             if let Err(err) = ensure_yt_dlp() {
                 log_error!(Setup, "yt-dlpのセットアップに失敗しました: {err}");
             }
@@ -291,6 +298,9 @@ impl DownloaderApp {
     }
 
     pub(crate) fn start_download_from_clipboard(&mut self) {
+        let Some(job) = Job::Download.start() else {
+            return;
+        };
         let Some(url) = read_clipboard_text() else {
             return;
         };
@@ -323,6 +333,7 @@ impl DownloaderApp {
 
         let active_flag = self.download_active_flag.clone();
         thread::spawn(move || {
+            let _job = job;
             run_download(
                 url,
                 output_dir,
@@ -334,6 +345,14 @@ impl DownloaderApp {
                 tracker,
             )
         });
+    }
+
+    pub(crate) fn update_blocker(&self) -> Option<&'static str> {
+        let streaming = self
+            .stream_ui
+            .lock()
+            .is_ok_and(|stream| stream.blocks_update());
+        self.updater.blocker(streaming)
     }
 
     pub(crate) fn request_cancel_download(&mut self) {
@@ -734,7 +753,12 @@ impl eframe::App for DownloaderApp {
         if let Ok(mut state) = self.stream_ui.lock() {
             state.poll_updates();
         }
-        settings_ui::process_requests(self, &ctx);
+        let closing = ctx.input(|i| i.viewport().close_requested());
+        if !closing {
+            settings_ui::process_requests(self, &ctx);
+        }
+        self.updater.poll(&ctx, closing);
+        mac_menu::set_update_available(self.updater.has_update());
         self.poll_input_mode_change();
         self.poll_download_events();
         self.poll_conversion_events();
@@ -748,6 +772,18 @@ impl eframe::App for DownloaderApp {
         speed_test_ui::render_speed_test_viewport(&self.speed_test_ui, &ctx);
         stream_ui::render_stream_viewport(&self.stream_ui, self.cookie_args.clone(), &ctx);
         render_converter_viewport(&self.converter_ui, &ctx);
+        // 次のフレームから通知することで、初期化後のメイン画面が一度描画されていることを確認する。
+        match self.rendered_frames {
+            0 => {
+                self.rendered_frames = 1;
+                ctx.request_repaint();
+            }
+            1 => {
+                self.rendered_frames = 2;
+                update::signal_ready();
+            }
+            _ => {}
+        }
     }
 
     fn on_exit(&mut self) {

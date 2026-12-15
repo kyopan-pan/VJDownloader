@@ -161,3 +161,7 @@ fn is_usable_windows_media_tool(path: &std::path::Path) -> bool {
             .map(|output| output.status.success())
             .unwrap_or(false)
 }
+
+pub fn app_update_dir() -> PathBuf {
+    app_data_dir().join("app-updates")
+}

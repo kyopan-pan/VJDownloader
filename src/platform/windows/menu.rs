@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+static UPDATE_AVAILABLE: AtomicBool = AtomicBool::new(false);
 static OPEN_SETTINGS_REQUEST: AtomicBool = AtomicBool::new(false);
 static OPEN_LOGS_REQUEST: AtomicBool = AtomicBool::new(false);
 static OPEN_SPEED_TEST_REQUEST: AtomicBool = AtomicBool::new(false);
@@ -11,6 +12,10 @@ static OPEN_CONVERTER_REQUEST: AtomicBool = AtomicBool::new(false);
 
 // ネイティブメニューを持たないため、インストール処理は存在しない。
 pub fn install_settings_menu() {}
+
+pub fn set_update_available(available: bool) {
+    UPDATE_AVAILABLE.store(available, Ordering::Relaxed);
+}
 
 pub fn take_open_settings_request() -> bool {
     OPEN_SETTINGS_REQUEST.swap(false, Ordering::Relaxed)
@@ -71,7 +76,7 @@ pub fn render_context_menu(root_ui: &mut eframe::egui::Ui) {
             root_ui.max_rect().contains(pos) && ctx.layer_id_at(pos) == Some(root_ui.layer_id())
         });
     egui::Popup::new(
-        egui::Id::new("windows_app_context_menu"),
+        egui::Id::unique("windows_app_context_menu"),
         ctx.clone(),
         root_ui.max_rect(),
         root_ui.layer_id(),
@@ -81,8 +86,13 @@ pub fn render_context_menu(root_ui: &mut eframe::egui::Ui) {
     .open_memory(should_open.then_some(egui::SetOpenCommand::Bool(true)))
     .at_pointer_fixed()
     .show(|ui| {
+        let settings_label = if UPDATE_AVAILABLE.load(Ordering::Relaxed) {
+            "設定... ●"
+        } else {
+            "設定..."
+        };
         let items: [(&str, fn()); 5] = [
-            ("設定...", request_open_settings),
+            (settings_label, request_open_settings),
             ("ログ...", request_open_logs),
             ("通信速度測定...", request_open_speed_test),
             ("ストリーム再生...", request_open_stream),

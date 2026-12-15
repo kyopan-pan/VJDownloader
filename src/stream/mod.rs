@@ -109,11 +109,12 @@ pub fn resolve_and_run(
     if is_animethemes_url(&url) {
         // yt-dlp標準出力から即時再生するため、完全取得キャッシュは作成しない。
         let _ = tx.send(StreamEvent::CacheSkipped { cache_id });
-    } else {
+    } else if let Some(cache_job) = crate::update::Job::Stream.start() {
         // 初回再生と並行してローカルキャッシュを作る。キャッシュは再生世代とは
         // 別の tracker/cancel_flag で管理し、ループ再起動時にも継続させる。
         let cache_tx = tx.clone();
         thread::spawn(move || {
+            let _job = cache_job;
             let result = cache_media(
                 &url,
                 &cookie_args,

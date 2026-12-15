@@ -16,6 +16,7 @@ use crate::settings::{
     ChromeProfile, SettingsData, cookie_args_from_settings, load_chrome_profiles, save_settings,
 };
 use crate::theme::paint_viewport_background;
+use crate::update::{self, Action as UpdateAction, View as UpdateView};
 
 #[derive(Clone, Copy, Debug)]
 enum ToolKind {
@@ -57,6 +58,7 @@ struct SettingsForm {
 pub enum SettingsAction {
     Save(SettingsData),
     Reindex,
+    Update(UpdateAction),
 }
 
 enum SettingsResult {
@@ -264,6 +266,9 @@ impl SettingsUiState {
     }
 
     fn start_tool_action(&mut self, kind: ToolKind, action: ToolAction) {
+        let Some(job) = update::Job::Tools.start() else {
+            return;
+        };
         match kind {
             ToolKind::YtDlp => {
                 self.yt_dlp.busy = true;
@@ -277,6 +282,7 @@ impl SettingsUiState {
 
         let tx = self.tool_tx.clone();
         thread::spawn(move || {
+            let _job = job;
             let result = match (kind, action) {
                 (ToolKind::YtDlp, ToolAction::Install) => ensure_yt_dlp(),
                 (ToolKind::YtDlp, ToolAction::Update) => update_yt_dlp(),
@@ -385,11 +391,14 @@ pub fn render_toolbar(
 
 pub fn render_windows(
     handle: &SettingsUiHandle,
+    update: UpdateView,
+    blocker: Option<&'static str>,
+    notice: Option<&str>,
     // ビューポート描画の起点となるコンテキスト
     ctx: &egui::Context,
 ) {
     render_initial_setup_viewport(handle, ctx);
-    render_settings_viewport(handle, ctx);
+    render_settings_viewport(handle, update, blocker, notice.map(str::to_owned), ctx);
 }
 
 fn render_initial_setup_viewport(
@@ -427,7 +436,13 @@ fn render_initial_setup_viewport(
     });
 }
 
-fn render_settings_viewport(handle: &SettingsUiHandle, ctx: &egui::Context) {
+fn render_settings_viewport(
+    handle: &SettingsUiHandle,
+    update: UpdateView,
+    blocker: Option<&'static str>,
+    notice: Option<String>,
+    ctx: &egui::Context,
+) {
     if !handle.settings_visible.load(Ordering::Acquire) {
         return;
     }
@@ -450,7 +465,7 @@ fn render_settings_viewport(handle: &SettingsUiHandle, ctx: &egui::Context) {
         }
         state.poll_tool_updates();
         state.poll_results();
-        render_settings_contents(ui, &mut state);
+        render_settings_contents(ui, &mut state, &update, blocker, notice.as_deref());
     });
 }
 
@@ -508,9 +523,11 @@ fn render_initial_setup_contents(
 }
 
 fn render_settings_contents(
-    // 設定画面の描画先
     ui: &mut egui::Ui,
     state: &mut SettingsUiState,
+    update: &UpdateView,
+    blocker: Option<&str>,
+    notice: Option<&str>,
 ) {
     egui::Frame::NONE
         .inner_margin(egui::Margin {
@@ -544,8 +561,11 @@ fn render_settings_contents(
                     );
                     ui.add_space(10.0);
 
-                    let mut settings_changed =
-                        render_window_section(ui, state);
+                    if render_update_section(ui, state, update, blocker, notice) {
+                        state.form.mark_changed();
+                    }
+                    ui.add_space(10.0);
+                    let mut settings_changed = render_window_section(ui, state);
                     ui.add_space(10.0);
                     settings_changed |= render_download_mode_section(ui, state);
                     ui.add_space(10.0);
@@ -605,7 +625,7 @@ fn initial_setup_viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("initial_setup_viewport")
 }
 
-fn settings_viewport_id() -> egui::ViewportId {
+pub(crate) fn settings_viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("settings_viewport")
 }
 
@@ -620,6 +640,123 @@ fn section_frame(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
             ui.set_min_width(ui.available_width());
             add_contents(ui);
         });
+}
+
+fn render_update_section(
+    ui: &mut egui::Ui,
+    state: &mut SettingsUiState,
+    update: &UpdateView,
+    blocker: Option<&str>,
+    notice: Option<&str>,
+) -> bool {
+    let mut changed = false;
+    section_frame(ui, |ui| {
+        ui.heading("アプリケーションの更新");
+        ui.label(format!("現在のバージョン {}", update::CURRENT));
+        changed = ui
+            .checkbox(
+                &mut state.form.data.update_check_on_startup,
+                "起動時に更新を確認する",
+            )
+            .changed();
+        let send = |ui: &mut egui::Ui, label: &str, action, enabled| {
+            if pointing(ui.add_enabled(enabled, egui::Button::new(label))).clicked() {
+                let _ = state.action_tx.send(SettingsAction::Update(action));
+                ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            }
+        };
+        match update {
+            UpdateView::Idle => send(ui, "更新を確認", UpdateAction::Check, true),
+            UpdateView::Checking => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("更新を確認中…");
+                });
+            }
+            UpdateView::Current => {
+                ui.label("利用可能な更新はありません");
+                send(ui, "更新を確認", UpdateAction::Check, true);
+            }
+            UpdateView::Available(release) => {
+                ui.label(format!(
+                    "更新先 {}（{:.1} MiB）",
+                    release.version,
+                    mib(release.size)
+                ));
+                send(ui, "更新する", UpdateAction::Download, true);
+            }
+            UpdateView::Downloading {
+                size,
+                received,
+                validating,
+                cancelled,
+            } => {
+                let text = if *cancelled {
+                    "中止しています…".to_owned()
+                } else if *validating {
+                    "署名と ZIP の内容を検証中…".to_owned()
+                } else {
+                    format!("{:.1} / {:.1} MiB", mib(*received), mib(*size))
+                };
+                ui.add(egui::ProgressBar::new(*received as f32 / *size as f32).text(text));
+                send(ui, "中止", UpdateAction::Cancel, !cancelled);
+            }
+            UpdateView::Ready {
+                version,
+                later,
+                error,
+            } => {
+                ui.label(format!("{version} への更新を準備しました。"));
+                if let Some(err) = error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, err);
+                }
+                if *later {
+                    send(ui, "更新の準備を表示", UpdateAction::ShowReady, true);
+                } else {
+                    if let Some(reason) = blocker {
+                        ui.label(reason);
+                    }
+                    if state.form.dirty {
+                        ui.label("再起動する前に設定を保存してください。");
+                    }
+                    ui.horizontal(|ui| {
+                        send(
+                            ui,
+                            "再起動して更新",
+                            UpdateAction::Apply,
+                            blocker.is_none() && !state.form.dirty,
+                        );
+                        send(ui, "あとで", UpdateAction::Later, true);
+                    });
+                    ui.ctx().request_repaint_after_for(
+                        Duration::from_millis(400),
+                        egui::ViewportId::ROOT,
+                    );
+                }
+            }
+            UpdateView::Applying => {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("再起動の準備を確認中…");
+                });
+            }
+            UpdateView::Failed(error) => {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                send(ui, "更新を再確認", UpdateAction::Check, true);
+            }
+            UpdateView::Unavailable(error) => {
+                ui.label(error);
+            }
+        }
+        if let Some(notice) = notice {
+            ui.colored_label(egui::Color32::LIGHT_RED, notice);
+        }
+    });
+    changed
+}
+
+fn mib(bytes: u64) -> f64 {
+    bytes as f64 / (1024.0 * 1024.0)
 }
 
 fn render_window_section(
@@ -1266,7 +1403,7 @@ fn add_text_input(
             [width, input_height],
             egui::TextEdit::singleline(text)
                 .hint_text(hint)
-                .vertical_align(egui::Align::Center)
+                .align(egui::Align2::LEFT_CENTER)
                 .text_color(egui::Color32::WHITE)
                 .background_color(input_bg),
         )
@@ -1318,6 +1455,10 @@ fn apply_settings_changes(mut data: SettingsData) -> Result<AppliedSettings, Str
 pub fn process_requests(app: &mut DownloaderApp, ctx: &egui::Context) {
     while let Ok(action) = app.settings_ui.try_recv_action() {
         match action {
+            SettingsAction::Update(action) => {
+                let blocker = app.update_blocker();
+                app.updater.request(action, blocker, ctx);
+            }
             SettingsAction::Reindex => {
                 let result = app.request_reindex_all();
                 app.settings_ui

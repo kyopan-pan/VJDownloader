@@ -23,13 +23,17 @@ pub struct SettingsData {
     pub download_mode: DownloadMode,
     pub search_roots: Vec<String>,
     pub cookies_enabled: bool,
+    pub update_check_on_startup: bool,
     pub cookies_browser: String,
     pub cookies_profile: String,
 }
 
 impl SettingsData {
     pub fn load() -> Self {
-        let props = load_settings_properties();
+        Self::from_properties(&load_settings_properties())
+    }
+
+    fn from_properties(props: &HashMap<String, String>) -> Self {
         let window_width = parse_dimension(
             props.get("window.width"),
             DEFAULT_WINDOW_WIDTH,
@@ -88,6 +92,9 @@ impl SettingsData {
             download_mode,
             search_roots,
             cookies_enabled,
+            update_check_on_startup: props
+                .get("update.check_on_startup")
+                .is_none_or(|value| parse_bool(value, true)),
             cookies_browser,
             cookies_profile,
         }
@@ -135,6 +142,10 @@ impl SettingsData {
         lines.push(format!(
             "cookies.from_browser.profile={}",
             self.cookies_profile.trim()
+        ));
+        lines.push(format!(
+            "update.check_on_startup={}",
+            self.update_check_on_startup
         ));
         lines.join("\n")
     }
@@ -339,6 +350,20 @@ fn decode_path_list(raw: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_update_check_defaults_to_enabled_and_preserves_disabled_setting() {
+        assert!(SettingsData::from_properties(&HashMap::new()).update_check_on_startup);
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.properties");
+        fs::write(&path, "update.check_on_startup=false\n").unwrap();
+        let settings = SettingsData::from_properties(&read_properties_from_path(&path).unwrap());
+        assert!(!settings.update_check_on_startup);
+        fs::write(&path, settings.to_properties_string()).unwrap();
+        let round_trip = SettingsData::from_properties(&read_properties_from_path(&path).unwrap());
+        assert_eq!(settings, round_trip);
+    }
 
     #[test]
     fn reads_chrome_profiles_with_account_name_and_sorted_ids() {

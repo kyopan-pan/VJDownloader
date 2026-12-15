@@ -91,6 +91,9 @@ impl StreamDeck {
 
     // クリップボードのURLを解決して再生を開始する。再生中なら新しい動画へ置き換える。
     fn start_stream(&mut self, cookie_args: Vec<String>) {
+        let Some(job) = crate::update::Job::Stream.start() else {
+            return;
+        };
         let Some(url) = read_clipboard_text() else {
             self.error = Some("クリップボードにURLがありません。".to_string());
             return;
@@ -133,6 +136,7 @@ impl StreamDeck {
         let tx = self.tx.clone();
         let frame_tx = self.frame_tx.clone();
         thread::spawn(move || {
+            let _job = job;
             resolve_and_run(
                 url,
                 cookie_args,
@@ -152,6 +156,9 @@ impl StreamDeck {
 
     // 指定位置へシークし、ffmpeg を再起動する。
     fn seek(&mut self, target: f64) {
+        let Some(job) = crate::update::Job::Stream.start() else {
+            return;
+        };
         if self.media_urls.is_empty() {
             return;
         }
@@ -170,6 +177,7 @@ impl StreamDeck {
         let tx = self.tx.clone();
         let frame_tx = self.frame_tx.clone();
         thread::spawn(move || {
+            let _job = job;
             run_from_urls(urls, target, run_id, tx, frame_tx, cancel, tracker);
         });
     }
@@ -210,6 +218,9 @@ impl StreamDeck {
 
     // 一時停止中の位置から ffmpeg を再起動して再生を再開する。
     fn resume_from_pause(&mut self) {
+        let Some(job) = crate::update::Job::Stream.start() else {
+            return;
+        };
         if self.media_urls.is_empty() {
             return;
         }
@@ -222,6 +233,7 @@ impl StreamDeck {
         let tx = self.tx.clone();
         let frame_tx = self.frame_tx.clone();
         thread::spawn(move || {
+            let _job = job;
             run_from_urls(urls, target, run_id, tx, frame_tx, cancel, tracker);
         });
     }
@@ -345,11 +357,16 @@ impl StreamDeck {
                             // 差し替え・シーク・一時停止で終了した旧世代の通知は上の
                             // run_id 判定で除外されるため、意図しない再起動は発生しない。
                             self.position = 0.0;
+                            let Some(job) = crate::update::Job::Stream.start() else {
+                                self.stop();
+                                continue;
+                            };
                             let urls = self.media_urls.clone();
                             let (run_id, cancel, tracker) = self.begin_run();
                             let tx = self.tx.clone();
                             let frame_tx = self.frame_tx.clone();
                             thread::spawn(move || {
+                                let _job = job;
                                 run_from_urls(urls, 0.0, run_id, tx, frame_tx, cancel, tracker);
                             });
                         }
@@ -522,6 +539,14 @@ impl StreamUiState {
         }
     }
 
+    pub(crate) fn blocks_update(&self) -> bool {
+        #[cfg(all(target_os = "macos", feature = "syphon"))]
+        if SYPHON_UI.with(|state| state.borrow().publisher.is_some()) {
+            return true;
+        }
+        self.deck_a.running || self.deck_b.running
+    }
+
     pub fn open_stream(&mut self) {
         self.show_stream = true;
     }
@@ -572,7 +597,9 @@ pub fn render_stream_viewport(
             stream.show_stream = false;
             return;
         }
-        render_stream_contents(ui, &mut stream, &cookie_args, &ctx);
+        if !crate::update::applying() {
+            render_stream_contents(ui, &mut stream, &cookie_args, &ctx);
+        }
     });
 }
 
