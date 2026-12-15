@@ -13,3 +13,4 @@ YtDownloader
 # planファイルを配置するためのフォルダ
 # planファイルは原則コミットしない
 4plan
+*.pem
