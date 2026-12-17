@@ -1,3 +1,4 @@
+use std::cell::{Cell, OnceCell};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,9 +16,34 @@ static OPEN_CONVERTER_REQUEST: AtomicBool = AtomicBool::new(false);
 static MENU_INSTALLED: OnceLock<()> = OnceLock::new();
 static MENU_TARGET: OnceLock<usize> = OnceLock::new();
 
+struct SettingsMenuItem {
+    item: Retained<NSMenuItem>,
+    title: Retained<NSString>,
+    update_available: Cell<bool>,
+}
+
+thread_local! {
+    static SETTINGS_ITEM: OnceCell<SettingsMenuItem> = const { OnceCell::new() };
+}
+
 pub fn install_settings_menu() {
     MENU_INSTALLED.get_or_init(|| {
         install_settings_menu_inner();
+    });
+}
+
+pub fn set_update_available(available: bool) {
+    SETTINGS_ITEM.with(|settings| {
+        if let Some(settings) = settings.get()
+            && settings.update_available.replace(available) != available
+        {
+            if available {
+                let title = NSString::from_str(&format!("{} ●", settings.title));
+                settings.item.setTitle(&title);
+            } else {
+                settings.item.setTitle(&settings.title);
+            }
+        }
     });
 }
 
@@ -59,11 +85,12 @@ fn install_settings_menu_inner() {
     let target_ptr = MENU_TARGET.get_or_init(|| Retained::into_raw(create_menu_target()) as usize);
     let target = unsafe { &*(*target_ptr as *mut AnyObject) };
 
-    if let Some(existing_item) = find_existing_preferences(&app_menu) {
+    let settings_item = if let Some(existing_item) = find_existing_preferences(&app_menu) {
         unsafe {
             existing_item.setTarget(Some(target));
             existing_item.setAction(Some(sel!(openSettings:)));
         }
+        existing_item
     } else {
         let title = NSString::from_str("設定...");
         let key_equivalent = NSString::from_str(",");
@@ -84,7 +111,15 @@ fn install_settings_menu_inner() {
         let count = app_menu.numberOfItems();
         let insert_index = if count > 1 { 1 } else { count };
         app_menu.insertItem_atIndex(&item, insert_index);
-    }
+        item
+    };
+    SETTINGS_ITEM.with(|settings| {
+        let _ = settings.set(SettingsMenuItem {
+            title: settings_item.title(),
+            item: settings_item,
+            update_available: Cell::new(false),
+        });
+    });
 
     if let Some(existing_logs) = find_existing_logs(&app_menu) {
         unsafe {

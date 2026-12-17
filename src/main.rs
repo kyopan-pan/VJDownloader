@@ -17,7 +17,10 @@ mod speed_test;
 mod stream;
 mod theme;
 mod ui;
+mod update;
 
 fn main() -> eframe::Result<()> {
+    update::run_helper_if_requested();
+    update::register_instance();
     app::run()
 }

@@ -62,7 +62,13 @@ pub fn render(
     app.download_panel_width = download_panel.response.rect.width().max(1.0);
     app.search_panel_width = search_panel.response.rect.width().max(1.0);
 
-    settings_ui::render_windows(&app.settings_ui, &ctx);
+    settings_ui::render_windows(
+        &app.settings_ui,
+        app.updater.view(),
+        app.update_blocker(),
+        app.updater.notice.as_deref(),
+        &ctx,
+    );
     log_ui::render_log_viewport(&app.log_ui, &app.status_logs, &ctx);
 }
 
@@ -104,7 +110,7 @@ fn render_index_update_toast(ctx: &egui::Context, app: &mut DownloaderApp) {
         }
     };
 
-    egui::Area::new(egui::Id::new("index_update_toast"))
+    egui::Area::new(egui::Id::unique("index_update_toast"))
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 18.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

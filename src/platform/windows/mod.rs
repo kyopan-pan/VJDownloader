@@ -12,4 +12,9 @@ pub mod file_dialog;
 pub mod input_source;
 pub mod menu;
 pub mod process;
+pub mod update;
 pub mod window;
+
+pub fn chrome_local_state_path() -> Option<std::path::PathBuf> {
+    Some(dirs::data_local_dir()?.join("Google/Chrome/User Data/Local State"))
+}

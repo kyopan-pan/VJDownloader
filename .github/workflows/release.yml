@@ -13,6 +13,9 @@ on:
 permissions:
   contents: write
 
+env:
+  VJDOWNLOADER_UPDATE_PUBLIC_KEY: ${{ vars.VJDOWNLOADER_UPDATE_PUBLIC_KEY }}
+
 jobs:
   build-macos:
     # 生成物の実行可能範囲を広く取るため、利用可能な最も古い arm64 ランナーでビルドする
@@ -158,12 +161,22 @@ jobs:
             "${DMG_PATH}" \
             "${DMG_SRC}"
 
+      - name: Create macOS update ZIP (更新用ZIP)
+        run: |
+          set -euo pipefail
+          MACOS_ZIP="VJDownloader-${APP_VERSION}-macos-arm64.zip"
+          # UNIX の実行権限と Syphon.framework のリンクを ZIP 内に保存する。
+          (cd dist && /usr/bin/zip -qry -X "${MACOS_ZIP}" VJDownloader.app)
+          echo "MACOS_ZIP=dist/${MACOS_ZIP}" >> "${GITHUB_ENV}"
+
       # 手動実行時の確認用。タグ push 時は publish ジョブがここから取得して添付する
       - name: Upload build artifact (成果物アップロード)
         uses: actions/upload-artifact@v7.0.1
         with:
           name: VJDownloader-${{ env.APP_VERSION }}-macos-arm64
-          path: ${{ env.DMG_PATH }}
+          path: |
+            ${{ env.DMG_PATH }}
+            ${{ env.MACOS_ZIP }}
 
   build-windows:
     # 対応アーキテクチャは x64 のみ。ARM64 向けバイナリは配布しない
@@ -250,14 +263,16 @@ jobs:
           pattern: VJDownloader-*
           path: artifacts
 
-      - name: Publish GitHub Release (リリース公開)
+      - name: Prepare and sign update assets (更新ファイルの署名と検証)
         env:
-          GH_TOKEN: ${{ github.token }}
+          UPDATE_PRIVATE_KEY: ${{ secrets.VJDOWNLOADER_UPDATE_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          MACOS_SRC="artifacts/VJDownloader-${APP_VERSION}-macos-arm64/VJDownloader-${APP_VERSION}-macos-arm64.dmg"
+          MACOS_NAME="VJDownloader-${APP_VERSION}-macos-arm64"
+          MACOS_SRC="artifacts/${MACOS_NAME}"
           WINDOWS_SRC="artifacts/VJDownloader-${APP_VERSION}-windows-x64"
-          for required in "${MACOS_SRC}" "${WINDOWS_SRC}/VJDownloader.exe"; do
+          for required in "${MACOS_SRC}/${MACOS_NAME}.dmg" "${MACOS_SRC}/${MACOS_NAME}.zip" \
+            "${WINDOWS_SRC}/VJDownloader.exe" "${WINDOWS_SRC}/LICENSE.txt" "${WINDOWS_SRC}/THIRD_PARTY_NOTICES.md"; do
             if [ ! -f "${required}" ]; then
               echo "ビルド成果物が見つかりません: ${required}" >&2
               ls -lR artifacts >&2 || true
@@ -268,10 +283,53 @@ jobs:
           mkdir -p dist
           DMG_PATH="dist/VJDownloader-${APP_VERSION}-macos-arm64.dmg"
           ZIP_PATH="dist/VJDownloader-${APP_VERSION}-windows-x64.zip"
-          cp "${MACOS_SRC}" "${DMG_PATH}"
+          MACOS_ZIP="dist/${MACOS_NAME}.zip"
+          cp "${MACOS_SRC}/${MACOS_NAME}.dmg" "${DMG_PATH}"
+          cp "${MACOS_SRC}/${MACOS_NAME}.zip" "${MACOS_ZIP}"
           # 配布用ZIPはここで作る。ZIP化をビルドジョブに置くと Actions の成果物が
           # ZIPの二重圧縮になるため、リリース添付の直前に1層だけ作る
           (cd "${WINDOWS_SRC}" && zip -q -r -X "${GITHUB_WORKSPACE}/${ZIP_PATH}" .)
+
+          if [[ ! "${VJDOWNLOADER_UPDATE_PUBLIC_KEY}" =~ ^[0-9a-f]{64}$ || -z "${UPDATE_PRIVATE_KEY}" ]]; then
+            echo "更新用の GitHub Actions 変数またはシークレットが未設定です。" >&2
+            exit 1
+          fi
+          umask 077
+          SIGNING_DIR=$(mktemp -d)
+          trap 'rm -rf "${SIGNING_DIR}"' EXIT
+          printf '%s\n' "${UPDATE_PRIVATE_KEY}" > "${SIGNING_DIR}/private.pem"
+          unset UPDATE_PRIVATE_KEY
+          openssl pkey -in "${SIGNING_DIR}/private.pem" -pubout -outform DER \
+            -out "${SIGNING_DIR}/public.der"
+          # RFC 8410 の Ed25519 SubjectPublicKeyInfo は固定の DER ヘッダと 32 バイトの公開鍵。
+          PUBLIC_DER=$(xxd -p -c 256 "${SIGNING_DIR}/public.der")
+          if [[ "${PUBLIC_DER}" != "302a300506032b6570032100${VJDOWNLOADER_UPDATE_PUBLIC_KEY}" ]]; then
+            echo "リリース用秘密鍵とビルドに埋め込む公開鍵が一致しません。" >&2
+            exit 1
+          fi
+
+          for asset in "${MACOS_ZIP}" "${ZIP_PATH}"; do
+            {
+              printf '%s\0' "${asset##*/}"
+              cat "${asset}"
+            } > "${SIGNING_DIR}/message"
+            openssl pkeyutl -sign -rawin -inkey "${SIGNING_DIR}/private.pem" \
+              -in "${SIGNING_DIR}/message" -out "${asset}.sig"
+            test "$(wc -c < "${asset}.sig")" -eq 64
+            openssl pkeyutl -verify -rawin -pubin -keyform DER -inkey "${SIGNING_DIR}/public.der" \
+              -in "${SIGNING_DIR}/message" -sigfile "${asset}.sig"
+          done
+
+      - name: Publish GitHub Release (リリース公開)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          DMG_PATH="dist/VJDownloader-${APP_VERSION}-macos-arm64.dmg"
+          MACOS_ZIP="dist/VJDownloader-${APP_VERSION}-macos-arm64.zip"
+          ZIP_PATH="dist/VJDownloader-${APP_VERSION}-windows-x64.zip"
+          test -s "${MACOS_ZIP}.sig"
+          test -s "${ZIP_PATH}.sig"
 
           # releases/latest/download/<固定名> でREADMEから直リンクできるよう、
           # バージョンを含まない別名を同じ内容で添付する。バージョン付きは
@@ -289,7 +347,8 @@ jobs:
           esac
 
           ASSETS=(
-            "${DMG_PATH}" "${ZIP_PATH}"
+            "${DMG_PATH}" "${ZIP_PATH}" "${MACOS_ZIP}"
+            "${MACOS_ZIP}.sig" "${ZIP_PATH}.sig"
             "${DMG_ALIAS}" "${ZIP_ALIAS}"
             LICENSE THIRD_PARTY_NOTICES.md licenses/LGPL-2.1.txt
           )

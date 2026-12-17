@@ -1,7 +1,6 @@
 use notify::event::ModifyKind;
 use notify::{Config, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::collections::HashSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
@@ -162,7 +161,7 @@ fn flush_pending_changes(
 
     for path in upsert_paths {
         if path.exists() {
-            let metadata = match fs::metadata(&path) {
+            let metadata = match walkdir::metadata(&path) {
                 Ok(meta) => meta,
                 Err(_) => {
                     continue;
@@ -265,7 +264,7 @@ pub(super) fn apply_upsert_change(
         return Ok(());
     }
 
-    let metadata = fs::metadata(new_path).map_err(|err| err.to_string())?;
+    let metadata = walkdir::metadata(new_path).map_err(|err| err.to_string())?;
     if metadata.is_dir() {
         return upsert_directory(new_path, roots, context);
     }

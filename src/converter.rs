@@ -251,6 +251,9 @@ fn start_conversion_batch(
         return;
     }
 
+    let Some(job) = crate::update::Job::Convert.start() else {
+        return;
+    };
     {
         let Ok(mut state) = state.lock() else { return };
         if state.busy {
@@ -268,6 +271,7 @@ fn start_conversion_batch(
     }
 
     thread::spawn(move || {
+        let _job = job;
         let target_dir = output_dir
             .lock()
             .map(|dir| dir.clone())

@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -221,7 +220,7 @@ fn flush_upsert_batch(
 pub(super) fn build_record(
     root_id: i64,
     path: &Path,
-    metadata: &fs::Metadata,
+    metadata: &walkdir::Metadata,
     marker: i64,
 ) -> Option<FileRecord> {
     if !metadata.is_file() {

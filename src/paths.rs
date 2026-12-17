@@ -7,8 +7,10 @@ use std::{fs::File, io::Read};
 use crate::platform::process::hidden_command;
 
 pub fn default_download_dir() -> PathBuf {
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    home.join("Movies").join("VJDL")
+    dirs::video_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("VJDL")
 }
 
 pub fn app_data_dir() -> PathBuf {
@@ -158,4 +160,8 @@ fn is_usable_windows_media_tool(path: &std::path::Path) -> bool {
             .output()
             .map(|output| output.status.success())
             .unwrap_or(false)
+}
+
+pub fn app_update_dir() -> PathBuf {
+    app_data_dir().join("app-updates")
 }

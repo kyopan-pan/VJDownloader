@@ -9,3 +9,8 @@ YtDownloader
 /syphon-src
 
 .DS_Store
+
+# planファイルを配置するためのフォルダ
+# planファイルは原則コミットしない
+4plan
+*.pem
