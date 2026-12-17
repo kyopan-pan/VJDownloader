@@ -18,8 +18,10 @@ env:
 
 jobs:
   build-macos:
-    # 生成物の実行可能範囲を広く取るため、利用可能な最も古い arm64 ランナーでビルドする
-    runs-on: macos-14
+    runs-on: xcode-27
+    env:
+      # ランナーの OS バージョンにかかわらず、アプリの最低動作環境に合わせる
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
 
     steps:
       - name: Checkout code (ソース取得)
@@ -58,6 +60,7 @@ jobs:
             -project Syphon.xcodeproj \
             -target Syphon \
             -configuration Release \
+            MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}" \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             SYMROOT="$PWD/build" \
             build
@@ -94,7 +97,7 @@ jobs:
           cp THIRD_PARTY_NOTICES.md "${APP_DIR}/Contents/Resources/THIRD_PARTY_NOTICES.md"
           cp licenses/LGPL-2.1.txt "${APP_DIR}/Contents/Resources/LGPL-2.1.txt"
 
-          cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
+          cat > "${APP_DIR}/Contents/Info.plist" << PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -120,7 +123,7 @@ jobs:
             <key>CFBundleVersion</key>
             <string>${{ github.run_number }}</string>
             <key>LSMinimumSystemVersion</key>
-            <string>13.0</string>
+            <string>${MACOSX_DEPLOYMENT_TARGET}</string>
             <key>NSHighResolutionCapable</key>
             <true/>
           </dict>

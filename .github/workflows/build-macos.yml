@@ -11,17 +11,20 @@ jobs:
   build:
     strategy:
       matrix:
-        # VJDownloader と同じ運用に合わせた macOS マトリクス
-        os: [ macos-14, macos-15, macos-26 ]
+        # サポート中の arm64 ランナーでリリース用バイナリのビルドを確認する
+        os: [ macos-15, macos-26, xcode-27 ]
         include:
-          - os: macos-14
-            arch: aarch64
           - os: macos-15
             arch: aarch64
           - os: macos-26
             arch: aarch64
+          - os: xcode-27
+            arch: aarch64
 
     runs-on: ${{ matrix.os }}
+    env:
+      # リリースビルドと同じ最低動作環境を指定する
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
 
     steps:
       - name: Checkout code (ソース取得)
@@ -53,6 +56,7 @@ jobs:
             -project Syphon.xcodeproj \
             -target Syphon \
             -configuration Release \
+            MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET}" \
             CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
             SYMROOT="$PWD/build" \
             build
@@ -88,7 +92,7 @@ jobs:
           # Syphon.framework を同梱（バイナリの rpath: @executable_path/../Frameworks から解決）
           cp -R third_party/Syphon.framework "${APP_DIR}/Contents/Frameworks/"
 
-          cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
+          cat > "${APP_DIR}/Contents/Info.plist" << PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -114,7 +118,7 @@ jobs:
             <key>CFBundleVersion</key>
             <string>${{ github.run_number }}</string>
             <key>LSMinimumSystemVersion</key>
-            <string>13.0</string>
+            <string>${MACOSX_DEPLOYMENT_TARGET}</string>
             <key>NSHighResolutionCapable</key>
             <true/>
           </dict>
